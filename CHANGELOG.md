@@ -1,6 +1,8 @@
 # Changelog - Tape Deck Server
 
-## Unreleased
+## 2026-12-05: v1.1.0 released
+
+- **Release** (Andy, 2026-12-05: "yes, release v1.1.0"): `VERSION` 1.1.0, tagged `v1.1.0`, built and published by the release workflow, which is the first run of its Node 24 Docker actions. What it carries since v1.0.0:
 
 - **Ogg Opus and Ogg Vorbis are listed** (2026-12-05). The app plays both now, so `.opus` and `.ogg` files join the library, served as `audio/ogg` with byte ranges like the rest. An Ogg file is listed only if its first page names Opus or Vorbis, so Theora, Speex and junk with an `.ogg` name stay out, with or without mutagen. Tags (title, length) come through mutagen as for the other kinds, and the cover can be the art in an Ogg file's own tags (a `metadata_block_picture` comment). The checks use two tiny embedded files (`tests/ogg_fixtures.py`), so they need no encoder.
 - **Mixtapes travel with the favourites.** The app's page sends its mixtapes in the same `POST /favs` (`mixes`: one record per mixtape, the later change standing, a deletion kept as a record so it spreads) and takes the whole set back in the answer; before this the server ignored them and answered without, so mixtapes never reached a second device through it. Stored in `mixtapes.json` in the state folder with the same limits as Tape Deck's own server (500 live, 5,000 tracks each, 4 MB in all), and the body limit is now 1 MB.

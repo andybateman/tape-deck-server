@@ -35,7 +35,8 @@ The public README, what people read on GitHub, is [.github/README.md](.github/RE
 
 ## Next Steps
 
-1. Linked from the app's first screen and named in its help (Tape Deck v4.21.1, 2026-10-16), and from the website's Tape Deck front page and help (live 2026-10-16). Left: the TestFlight notes, written per build in App Store Connect.
+1. v1.1.0 released 2026-12-05 (Ogg Opus and Vorbis, mixtapes and the app's preflight on `/favs`, `r` and `g` track fields, Node 24 Docker actions).
+2. Linked from the app's first screen and named in its help (Tape Deck v4.21.1, 2026-10-16), and from the website's Tape Deck front page and help (live 2026-10-16). Left: the TestFlight notes, written per build in App Store Connect.
 
 ## Known Issues
 

@@ -67,7 +67,7 @@ try:
 except ImportError:
     Image = None
 
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 
 # What the app plays. Ogg Opus and Ogg Vorbis play on a system that can read them (the app asks itself and
 # leaves the rest out), so they are listed; an .ogg that is neither (Theora, Speex, junk) is not (listed()).

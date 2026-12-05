@@ -85,6 +85,10 @@ def tag_ogg(folder: Path):
     vorbis = mutagen.oggvorbis.OggVorbis(folder / "02 Vorbis Song.ogg")
     vorbis["title"] = ["Tagged Vorbis"]
     vorbis["artist"] = ["Guest Singer"]
+    vorbis["replaygain_track_gain"] = ["-6.5 dB"]
+    vorbis["replaygain_track_peak"] = ["0.9"]
+    vorbis["replaygain_album_gain"] = ["-7.0 dB"]
+    vorbis["replaygain_album_peak"] = ["0.95"]
     vorbis.save()
     opus = mutagen.oggopus.OggOpus(folder / "01 Opus Song.opus")
     opus["title"] = ["Tagged Opus"]
@@ -207,6 +211,17 @@ class Open(Base):
             self.assertEqual(self.server.get(junk)[0], 404, junk)
 
     @unittest.skipUnless(Image and HAVE_TAGS, "Pillow and mutagen")
+    def test_track_artist_and_loudness_figures(self):
+        _, tracks, _ = self.catalogue()
+        by = {t["f"].rsplit("/", 1)[-1]: t for t in tracks}
+        vorbis = by["02 Vorbis Song.ogg"]
+        self.assertEqual(vorbis["r"], "Guest Singer", "the track's own artist where it isn't the folder's")
+        self.assertEqual(vorbis["g"], [-6.5, 0.9, -7.0, 0.95], "track gain and peak, album gain and peak")
+        for name in ("01 Opus Song.opus", "Loose Track.wav"):
+            self.assertNotIn("r", by[name])
+            self.assertNotIn("g", by[name])
+
+    @unittest.skipUnless(Image and HAVE_TAGS, "Pillow and mutagen")
     def test_ogg_cover_from_the_art_in_its_tags(self):
         _, _, covers = self.catalogue()
         name = covers.get("Ogg Artist\x00Ogg Album")
@@ -258,12 +273,51 @@ class Open(Base):
 
     def test_favourites_shared_without_a_password(self):
         sent = json.dumps({"ops": [["add", "album", "A\x00B"]], "played": {"A\x00B": int(time.time())}}).encode()
-        status, h, body = self.server.call("/favs", "POST", sent, Content_Type="text/plain")
+        status, h, _ = self.server.call("/favs", "POST", sent, Content_Type="text/plain")
+        self.assertEqual((status, h["Access-Control-Allow-Origin"]), (428, "*"),
+                         "a change that doesn't say it's the page's, as a web page's plain post wouldn't, is refused")
+        self.assertEqual(json.loads(self.server.get("/favs")[2])["albums"], [])
+        status, h, body = self.server.call("/favs", "POST", sent, Content_Type="text/plain", X_Tape_Deck="page")
         self.assertEqual(status, 200)
         self.assertEqual(json.loads(body)["albums"], ["A\x00B"])
         self.assertEqual(h["Access-Control-Allow-Origin"], "*")
         self.assertEqual(json.loads(self.server.get("/favs", X_Forwarded_For="203.0.113.9")[2])["albums"], ["A\x00B"])
-        self.assertEqual(self.server.call("/favs", "OPTIONS")[0], 204)
+
+    def test_preflight_is_for_the_app_alone(self):
+        """As the app's page makes the request: tape://app asks first, because X-Tape-Deck isn't a plain header."""
+        ask = {"Origin": "tape://app", "Access-Control-Request-Method": "POST",
+               "Access-Control-Request-Headers": "content-type, x-tape-deck"}
+        status, h, _ = self.server.call("/favs", "OPTIONS", **{k.replace("-", "_"): v for k, v in ask.items()})
+        self.assertEqual(status, 204)
+        self.assertEqual(h["Access-Control-Allow-Origin"], "tape://app")
+        self.assertIn("X-Tape-Deck", h["Access-Control-Allow-Headers"])
+        for origin in ("https://evil.example", "http://localhost:8000", "tape://other", "null", ""):
+            status, h, _ = self.server.call("/favs", "OPTIONS", Origin=origin)
+            self.assertEqual(status, 403, origin)
+            self.assertIsNone(h["Access-Control-Allow-Origin"], origin)
+        self.assertEqual(self.server.call("/health", "OPTIONS", Origin="tape://app")[0], 404)
+
+    def test_mixtapes_travel_with_the_favourites(self):
+        """The app's page sends `mixes` in the same post and takes them back in the answer, the later change standing."""
+        def post(body):
+            status, _, answer = self.server.call("/favs", "POST", json.dumps(body).encode(),
+                                                 Content_Type="text/plain", X_Tape_Deck="page")
+            self.assertEqual(status, 200)
+            return json.loads(answer)
+        now = int(time.time() * 1000)
+        mix = {"n": "Road trip", "f": ["Artist\x00Album\x00Song"], "c": now - 5000, "u": now - 5000}
+        self.assertEqual(post({"ops": [], "mixes": {"m1": mix}})["mixes"], {"m1": mix})
+        self.assertEqual(json.loads(self.server.get("/favs")[2])["mixes"], {"m1": mix}, "read back by a second device")
+        older = dict(mix, n="Older name", u=now - 9000)
+        self.assertEqual(post({"ops": [], "mixes": {"m1": older}})["mixes"]["m1"]["n"], "Road trip", "an older copy loses")
+        renamed = dict(mix, n="New name", u=now - 1000)
+        self.assertEqual(post({"ops": [], "mixes": {"m1": renamed}})["mixes"]["m1"]["n"], "New name")
+        gone = {"u": now - 500, "x": True}
+        self.assertEqual(post({"ops": [], "mixes": {"m1": gone}})["mixes"]["m1"], gone, "a deletion stays, so it spreads")
+        self.assertEqual(post({"ops": [], "mixes": {"m1": renamed}})["mixes"]["m1"], gone, "and an older copy can't undo it")
+        for bad in ({"u": "x"}, {"n": 5, "f": [], "u": 1}, {"n": "x", "f": [1], "u": 1}, {"n": "x", "f": [], "u": now + 10**10},
+                    "text", None):
+            self.assertNotIn("bad", post({"ops": [], "mixes": {"bad": bad}})["mixes"], bad)
 
     def test_new_album_found_by_the_next_scan(self):
         tone(self.music / "New Artist" / "New Album" / "01 Fresh.wav")
@@ -316,7 +370,7 @@ class Password(Base):
         before = self.server.get("/favs")[2]
         self.assertEqual(self.server.get("/favs", **guest)[0], 403, "not the owner's favourites")
         sent = json.dumps({"ops": [["add", "album", "G\x00H"]], "played": {"G\x00H": int(time.time())}}).encode()
-        status, h, _ = self.server.call("/favs", "POST", sent, Content_Type="text/plain", **guest)
+        status, h, _ = self.server.call("/favs", "POST", sent, Content_Type="text/plain", X_Tape_Deck="page", **guest)
         self.assertEqual((status, h["Access-Control-Allow-Origin"]), (403, "*"))
         self.assertEqual(self.server.get("/favs")[2], before, "nothing a guest sent was kept")
         self.assertIn("Max-Age=0", self.server.get("/logout", **guest)[1]["Set-Cookie"])
@@ -327,6 +381,9 @@ class Password(Base):
         self.assertEqual(self.server.get("/favs", Cookie=promoted, **self.outside)[0], 401, "a guest's cookie made the owner's")
         forged = f"tape_session=owner.{int(time.time()) + 999}.{'0' * 64}"
         self.assertEqual(self.server.get("/favs", Cookie=forged, **self.outside)[0], 401)
+        odd = f"tape_session=owner.{int(time.time()) + 999}.caf\u00e9"
+        self.assertEqual(self.server.get("/favs", Cookie=odd, **self.outside)[0], 401, "not ASCII: refused, not a crash")
+        self.assertEqual(self.server.get("/health")[0], 200, "and the server is still there")
 
     def test_wrong_passwords_lock_out(self):
         who = {"X_Forwarded_For": "198.51.100.7"}
@@ -335,6 +392,29 @@ class Password(Base):
         self.assertEqual(self.server.call("/login", "POST", b"p=sesame", **who)[0], 429, "even the right one, for a while")
         self.assertEqual(self.server.call("/login", "POST", b"p=sesame", X_Forwarded_For="198.51.100.7, 192.0.2.1")[0], 303,
                          "counted against the last forwarded address, which the client can't forge")
+
+
+class UpgradedCache(unittest.TestCase):
+    """A state folder from 1.0.0 has tag rows with five fields: they're read again for the artist and the loudness,
+    and the date a track came in is kept, or Recent would shuffle."""
+
+    def test_the_date_added_is_kept(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            music, state = Path(tmp) / "music", Path(tmp) / "state"
+            library(music)
+            wav = music / "Other Band" / "Loose Track.wav"
+            st = wav.stat()
+            state.mkdir()
+            (state / "tags.json").write_text(json.dumps({"Other Band/Loose Track.wav": ["Old Title", 2, int(st.st_mtime), st.st_size, 12345]}))
+            server = Running(music, state)
+            try:
+                html = server.get("/library.html")[2].decode()
+            finally:
+                server.stop()
+            loose = next(t for t in embedded("const TRACKS = ", html) if t["f"] == "Other Band/Loose Track.wav")
+            self.assertEqual(loose["n"], 12345)
+            row = json.loads((state / "tags.json").read_text())["Other Band/Loose Track.wav"]
+            self.assertEqual((len(row), row[4]), (7, 12345))
 
 
 class GuestNeedsOwner(unittest.TestCase):

@@ -45,7 +45,7 @@ Music/
     A Single.mp3          a track on its own, straight in the artist's folder
 ```
 
-The folders give the artist and the album; the tags give each track's title and length. A cover is `cover.jpg` (or `folder`, `front`, `albumart`, or the folder's only picture), else the art in the tracks. MP3, AAC and ALAC (`.m4a`), FLAC, WAV, AIFF, Ogg Opus and Ogg Vorbis (`.opus` and `.ogg`) are listed. The app plays the Ogg ones on iOS and macOS versions that can read them (about iOS 17 and macOS 14 or later; it asks the system itself). An `.ogg` file that isn't Opus or Vorbis is left out. Hidden files and folders are left out.
+The folders give the artist and the album; the tags give each track's title, length, loudness figures (ReplayGain, R128 or Sound Check, for the app's loudness matching) and, where it differs from the folder's artist, its own artist (a compilation's). A cover is `cover.jpg` (or `folder`, `front`, `albumart`, or the folder's only picture), else the art in the tracks. MP3, AAC and ALAC (`.m4a`), FLAC, WAV, AIFF, Ogg Opus and Ogg Vorbis (`.opus` and `.ogg`) are listed. The app plays the Ogg ones on iOS and macOS versions that can read them (about iOS 17 and macOS 14 or later; it asks the system itself). An `.ogg` file that isn't Opus or Vorbis is left out. Hidden files and folders are left out.
 
 The folder is read again every 15 minutes (`--rescan`), so albums copied in show up by themselves. Tags and covers are kept in the state folder and read only for files that are new or changed.
 
@@ -58,7 +58,7 @@ The app connects over HTTPS. Put the server behind something that gives it a cer
 | Setting | What it does |
 |---|---|
 | No password | Anyone who can reach the server can play the music, and everyone shares one set of favourites. Fine on a network that's yours alone. |
-| `TAPE_PASSWORD` | The owner's password. The app asks for it once, keeps the server's cookie for 30 days, and asks again after. Signed in with it, you have the favourites and the albums listened to (the app's Recent tab), kept in step between your devices. |
+| `TAPE_PASSWORD` | The owner's password. The app asks for it once, keeps the server's cookie for 30 days, and asks again after. Signed in with it, you are the owner: the favourites, the albums listened to (the app's Recent tab) and the mixtapes are yours, kept in step between your devices through the server. (As at 2026-12-05 the app's page doesn't send its sign-in to the server along with these, so with a password set it reaches them only from a direct connection on a home network; elsewhere the app keeps them on the device and, in its iCloud, between your own.) |
 | `TAPE_GUEST_PASSWORD` | Optional: a second password, for friends. A guest plays the whole library but can't read or change your favourites; theirs stay on their own devices (and in their own iCloud, in the app). |
 
 Five wrong passwords from one address lock it out for five minutes, and 25 from everyone together lock everyone out for five. Changing a password signs everyone out.
@@ -86,11 +86,11 @@ Each can be given on the command line or in the environment.
 
 ## What it serves
 
-Only what the app asks for: `/library.html` (the catalogue, as two lines of JSON, `const TRACKS = …;` and `const COVERS = …;`, gzipped and with an ETag, so an unchanged library costs nothing to check), `/Music/…` (the audio, with byte ranges, so a dropped download carries on where it stopped), `/.covers/…` (160-pixel JPEGs), `/favs`, `/login`, `/logout` and `/health`. Nothing outside the music folder, and nothing hidden in it.
+Only what the app asks for: `/library.html` (the catalogue, as two lines of JSON, `const TRACKS = …;` and `const COVERS = …;`, gzipped and with an ETag, so an unchanged library costs nothing to check), `/Music/…` (the audio, with byte ranges, so a dropped download carries on where it stopped), `/.covers/…` (160-pixel JPEGs), `/favs` (favourites, albums listened to and mixtapes), `/login`, `/logout` and `/health`. Nothing outside the music folder, and nothing hidden in it.
 
 ## Checks
 
-`python3 tests/test_server.py` runs the server against a folder of generated tones and makes the requests the app makes: the catalogue as the app parses it, ranges and resumes, paths that mustn't be served, the passwords, the guest kept from the favourites, a forged or promoted cookie, the lockout, and a new album picked up by the next scan. The same runs on GitHub with and without the two libraries, and the Docker image is built and started.
+`python3 tests/test_server.py` runs the server against a folder of generated tones and makes the requests the app makes: the catalogue as the app parses it, ranges and resumes, paths that mustn't be served, the passwords, the guest kept from the favourites, the app's preflight answered to the app alone and a change that doesn't say it's the page's refused, mixtapes kept and the later change standing, a forged, promoted or non-ASCII cookie, the lockout, Ogg Opus and Vorbis listed and played, covers from the art in their tags, loudness and artist fields, and a new album picked up by the next scan. The same runs on GitHub with and without the two libraries, and the Docker image is built and started.
 
 ## Licence
 

@@ -42,6 +42,7 @@ import hashlib
 import hmac
 import ipaddress
 import json
+import math
 import os
 import re
 import secrets
@@ -85,10 +86,18 @@ SESSION_SECONDS = 30 * 24 * 3600
 FAIL_LIMIT = 5            # wrong passwords from one address before a lockout
 FAIL_LIMIT_ALL = 25       # and from everyone together, against rotating addresses
 LOCKOUT_SECONDS = 300
-FAVS_MAX_BODY = 256 * 1024
+FAVS_MAX_BODY = 1024 * 1024   # room for the mixtapes
 FAVS_MAX_KEYS = 50_000
 FAVS_MAX_KEY = 1000
 PLAYED_MAX = 200
+# Mixtapes, which travel with the favourites (the app's page sends them in the same post)
+MIX_MAX_LIVE = 500
+MIX_MAX_GONE = 2000
+MIX_MAX_TRACKS = 5000
+MIX_MAX_NAME = 200
+MIX_MAX_RECORD = 200_000
+MIX_MAX_STORE = 4_000_000
+MIX_MAX_AHEAD_MS = 86_400_000   # a stamp more than a day ahead is a clock gone wrong: left out
 
 
 def log(msg: str) -> None:
@@ -121,23 +130,106 @@ def cover_name(artist: str, album: str) -> str:
     return hashlib.md5(f"{artist}\x00{album}".encode()).hexdigest()[:12] + ".jpg"
 
 
-def read_tags(path: Path) -> tuple[str | None, int]:
-    """(title or None, length in whole seconds or 0)."""
+def read_tags(path: Path) -> tuple[str | None, int, str | None]:
+    """(title or None, length in whole seconds or 0, artist tag or None)."""
     if mutagen is None:
-        return None, 0
+        return None, 0, None
     try:
         f = mutagen.File(path, easy=True)
         if f is None:
-            return None, 0
-        title = None
+            return None, 0, None
+        title = artist = None
         if f.tags:
             values = f.tags.get("title")
             if values:
                 title = str(values[0]).strip() or None
+            values = f.tags.get("artist")
+            if values:
+                artist = str(values[0]).strip() or None
         length = round(f.info.length) if getattr(f, "info", None) and f.info.length else 0
-        return title, length
+        return title, length, artist
     except Exception:  # noqa: BLE001 - a damaged file can raise anything from mutagen or Pillow
-        return None, 0
+        return None, 0, None
+
+
+# Loudness figures, for the app's loudness matching: `g` on a track is [track gain, track peak, album gain,
+# album peak], dB and linear, trailing unknowns left off, and the field left out when nothing is known. A gain is
+# what brings the audio to ReplayGain 2's reference, -18 LUFS. ReplayGain's tags first, then R128's, then iTunes'
+# Sound Check. The same reading as Tape Deck's own server, so a library gives the app the same figures either way.
+R128_TO_RG = 5.0           # R128 tags are relative to -23 LUFS
+SOUND_CHECK_TO_RG = -2.0   # Sound Check aims at about -16 LUFS
+GAIN_RANGE = 40.0          # past this a tag is nonsense, not a quiet track
+PEAK_RANGE = 8.0
+FIRST_NUMBER = re.compile(r"\s*([+-]?\d+(?:\.\d+)?)")
+
+
+def _number(text: str | None) -> float | None:
+    m = FIRST_NUMBER.match(text or "")
+    return float(m.group(1)) if m else None
+
+
+def _gain(v: float | None) -> float | None:
+    return round(v, 1) if v is not None and abs(v) <= GAIN_RANGE else None
+
+
+def _peak(v: float | None) -> float | None:
+    return math.ceil(v * 1000) / 1000 if v is not None and 0 < v <= PEAK_RANGE else None   # up: it only ever limits
+
+
+def _r128(text: str | None) -> float | None:
+    v = _number(text)
+    return _gain(v / 256 + R128_TO_RG) if v is not None else None
+
+
+def sound_check(text: str | None) -> tuple[float | None, float | None]:
+    """iTunNORM's ten hex words: the first two a channel's gain, the seventh and eighth its peak out of 32,768."""
+    try:
+        words = [int(w, 16) for w in (text or "").split()]
+        return (_gain(-10 * math.log10(max(words[0], words[1]) / 1000) + SOUND_CHECK_TO_RG),
+                _peak(max(words[6], words[7]) / 32768))
+    except (ValueError, IndexError):
+        return None, None
+
+
+def tag_texts(tags) -> dict:
+    """A file's tags by lower-case name, as text, whatever the format: ID3's TXXX:name and COMM:name:lang,
+    MP4's ----:com.apple.iTunes:name, Vorbis's name."""
+    out = {}
+    for key, value in tags.items():
+        parts = str(key).split(":")
+        name = parts[1] if parts[0] == "COMM" and len(parts) > 1 else parts[-1]
+        first = getattr(value, "text", value)
+        if isinstance(first, (list, tuple)):
+            first = first[0] if first else ""
+        out.setdefault(name.lower(), first.decode("utf-8", "replace") if isinstance(first, bytes) else str(first))
+    return out
+
+
+def loudness_of(tags: dict) -> list | None:
+    """`g` from a file's tags, as tag_texts() gives them."""
+    track, album = _gain(_number(tags.get("replaygain_track_gain"))), _gain(_number(tags.get("replaygain_album_gain")))
+    t_peak, a_peak = _peak(_number(tags.get("replaygain_track_peak"))), _peak(_number(tags.get("replaygain_album_peak")))
+    if track is None:
+        track = _r128(tags.get("r128_track_gain"))
+    if album is None:
+        album = _r128(tags.get("r128_album_gain"))
+    if track is None:
+        track, t_peak = sound_check(tags.get("itunnorm"))
+    g = [track, t_peak, album, a_peak]
+    while g and g[-1] is None:
+        g.pop()
+    return g if g and (g[0] is not None or (len(g) > 2 and g[2] is not None)) else None
+
+
+def read_loudness(path: Path) -> list | None:
+    """The file opened again, unwrapped, since Easy tags don't show these."""
+    if mutagen is None:
+        return None
+    try:
+        f = mutagen.File(path)
+        return loudness_of(tag_texts(f.tags)) if f is not None and f.tags else None
+    except Exception:  # noqa: BLE001 - a damaged file can raise anything from mutagen or Pillow
+        return None
 
 
 def embedded_art(path: Path) -> bytes | None:
@@ -249,20 +341,26 @@ class Library:
                 except OSError:
                     sig = None
                 kept = cache.get(rel)
-                # when it came in: the file's date when first seen, kept from then on
+                # when it came in: the file's date when first seen, kept from then on, even when the
+                # tags are read again (a row from 1.0.0 has no artist or loudness, and gets them here)
                 added = kept[4] if kept else (min(sig[0], now) if sig else 0)
-                if kept and sig and kept[2:4] == sig:
-                    return rel, kept[0], kept[1], sig, added
-                title, length = read_tags(path)
-                return rel, title, length, sig, added
+                if kept and sig and kept[2:4] == sig and len(kept) >= 7:
+                    return rel, kept[0], kept[1], sig, added, kept[5], kept[6]
+                title, length, artist = read_tags(path)
+                return rel, title, length, sig, added, artist, read_loudness(path)
 
             tracks, fresh = [], {}
             with ThreadPoolExecutor(max_workers=8) as pool:
-                for (artist, album, path), (rel, title, length, sig, added) in zip(files, pool.map(tags, files)):
-                    tracks.append({"a": artist, "b": album, "t": title or clean_title(path.name),
-                                   "d": length, "f": rel, "n": added})
+                for (artist, album, path), (rel, title, length, sig, added, by, loud) in zip(files, pool.map(tags, files)):
+                    track = {"a": artist, "b": album, "t": title or clean_title(path.name),
+                             "d": length, "f": rel, "n": added}
+                    if by and by.casefold() != artist.casefold():
+                        track["r"] = by       # who the track is by where that isn't the folder's artist (a compilation's)
+                    if loud:
+                        track["g"] = loud
+                    tracks.append(track)
                     if sig:
-                        fresh[rel] = [title, length, sig[0], sig[1], added]
+                        fresh[rel] = [title, length, sig[0], sig[1], added, by, loud]
             tmp = self.tag_cache.with_suffix(".tmp")
             tmp.write_text(json.dumps(fresh, ensure_ascii=False), encoding="utf-8")
             os.replace(tmp, self.tag_cache)
@@ -331,17 +429,56 @@ def rescan_forever(library: Library, minutes: float) -> None:
 
 # ── Favourites ──
 
+def _mix_tie(rec: dict) -> bytes:
+    return "\0".join([rec.get("n", "")] + rec.get("f", [])).encode("utf-8", "surrogatepass")
+
+
+def mix_wins(a: dict, b: dict) -> bool:
+    """Whether copy a of a mixtape stands over copy b: the later change, a deletion over a change at the same
+    moment, then the larger by name and tracks, so every device and the server settle the same way. The page
+    (`mixWins()`) and the app's iCloud ledger apply the same three steps: change one, change all."""
+    if a["u"] != b["u"]:
+        return a["u"] > b["u"]
+    if bool(a.get("x")) != bool(b.get("x")):
+        return bool(a.get("x"))
+    return _mix_tie(a) > _mix_tie(b)
+
+
+def clean_mix(rec, now_ms: int):
+    """A mixtape as sent, made safe to keep; None if it is not one."""
+    if not isinstance(rec, dict):
+        return None
+    u = rec.get("u")
+    if isinstance(u, bool) or not isinstance(u, (int, float)) or not 0 < u < now_ms + MIX_MAX_AHEAD_MS:
+        return None
+    u = int(u)
+    if rec.get("x") is True:
+        return {"u": u, "x": True}
+    name, files, made = rec.get("n"), rec.get("f"), rec.get("c", u)
+    if not (isinstance(name, str) and isinstance(files, list) and len(files) <= MIX_MAX_TRACKS
+            and all(isinstance(f, str) and 0 < len(f) <= FAVS_MAX_KEY for f in files)):
+        return None
+    if isinstance(made, bool) or not isinstance(made, (int, float)):
+        made = u
+    out = {"n": name[:MIX_MAX_NAME], "f": files, "c": int(made), "u": u}
+    if len(json.dumps(out, ensure_ascii=False).encode("utf-8")) > MIX_MAX_RECORD:
+        return None
+    return out
+
+
 class Favourites:
-    """The owner's favourites and albums listened to, as the app's page keeps them in step.
+    """The owner's favourites, albums listened to and mixtapes, as the app's page keeps them in step.
 
     The page sends changes, not lists (["add"|"del", "track"|"album", key]),
-    and the albums it has played since it last asked ({key: seconds}); the
+    the albums it has played since it last asked ({key: seconds}) and the
+    mixtapes it changed ({id: {n, f, c, u} or {u, x: true} for a deletion}); the
     answer is the whole set, which the page takes as its own.
     """
 
     def __init__(self, state: Path):
         self.path = state / "favourites.json"
         self.played_path = state / "played.json"
+        self.mix_path = state / "mixtapes.json"
         self.lock = threading.Lock()
 
     @staticmethod
@@ -376,11 +513,48 @@ class Favourites:
             self._write(self.played_path, known)
         return known
 
+    def _load_mixes(self) -> dict:
+        try:
+            data = json.loads(self.mix_path.read_text(encoding="utf-8"))
+            return {k: v for k, v in data.items() if isinstance(k, str) and clean_mix(v, 1 << 62)}
+        except (OSError, ValueError, AttributeError):
+            return {}
+
+    def _mixes(self, sent=None) -> dict:
+        """With the lock held: the mixtapes a page has sent, taken in where they win, and all that are kept."""
+        known = self._load_mixes()
+        if not isinstance(sent, dict):
+            return known
+        changed, now_ms = False, int(time.time() * 1000)
+        # live count and size kept as running totals, so one large post doesn't hold the lock working them out afresh
+        sizes = {i: len(json.dumps(r, ensure_ascii=False)) for i, r in known.items()}
+        live, size = sum(1 for r in known.values() if not r.get("x")), sum(sizes.values())
+        for mid, rec in sent.items():
+            if not (isinstance(mid, str) and 0 < len(mid) <= 64):
+                continue
+            rec = clean_mix(rec, now_ms)
+            if rec is None or (mid in known and not mix_wins(rec, known[mid])):
+                continue
+            was = known.get(mid)
+            its_size = len(json.dumps(rec, ensure_ascii=False))
+            live_then = live - (1 if was is not None and not was.get("x") else 0) + (0 if rec.get("x") else 1)
+            size_then = size - sizes.get(mid, 0) + its_size
+            if not rec.get("x") and (live_then > MIX_MAX_LIVE or size_then > MIX_MAX_STORE):
+                continue   # full: this one is left out, and the page keeps it
+            known[mid], sizes[mid], live, size = rec, its_size, live_then, size_then
+            changed = True
+        if changed:
+            gone = sorted((i for i, r in known.items() if r.get("x")), key=lambda i: known[i]["u"], reverse=True)
+            for i in gone[MIX_MAX_GONE:]:
+                del known[i]
+            self._write(self.mix_path, known)
+        return known
+
     def read(self) -> dict:
         with self.lock:
-            return dict(self._load(), played=self._played())
+            return dict(self._load(), played=self._played(), mixes=self._mixes())
 
-    def apply(self, ops, played=None) -> dict:
+    def apply(self, ops, played=None, mixes=None) -> dict:
         with self.lock:
             state = self._load()
             sets = {"track": set(state["tracks"]), "album": set(state["albums"])}
@@ -399,7 +573,7 @@ class Favourites:
             if changed:
                 state = {"v": state["v"] + 1, "tracks": sorted(sets["track"]), "albums": sorted(sets["album"])}
                 self._write(self.path, state)
-            return dict(state, played=self._played(played))
+            return dict(state, played=self._played(played), mixes=self._mixes(mixes))
 
 
 # ── The password ──
@@ -439,7 +613,8 @@ class Gate:
                 return None
         except (ValueError, AttributeError):
             return None
-        return role if hmac.compare_digest(sig, self._sign(f"{role}.{expiry}")) else None
+        # as bytes: compare_digest raises on a str with anything but ASCII in it, and a cookie can carry any
+        return role if hmac.compare_digest(sig.encode(), self._sign(f"{role}.{expiry}").encode()) else None
 
     def in_home(self, ip: str) -> bool:
         try:
@@ -474,6 +649,16 @@ def parse_networks(spec: str) -> list:
     if spec == "private":
         spec = "127.0.0.0/8,::1/128,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,100.64.0.0/10,fc00::/7,fe80::/10"
     return [ipaddress.ip_network(n.strip(), strict=False) for n in spec.split(",") if n.strip()]
+
+
+def page_origin_ok(origin: str) -> bool:
+    """Where the page that may change the favourites lives: the Tape Deck app's own web view, `tape://app`.
+    Not a web page in a browser, whatever site it is: a post from one can't ask the owner's favourites to change."""
+    try:
+        parts = urlsplit(origin)
+    except ValueError:
+        return False
+    return parts.scheme == "tape" and parts.netloc == "app"
 
 
 LOGIN_PAGE = """<!DOCTYPE html>
@@ -626,12 +811,24 @@ class Handler(BaseHTTPRequestHandler):
             self.send(HTTPStatus.NOT_FOUND, b"Not found\n")
 
     def do_OPTIONS(self):
+        """The preflight for a change to the favourites from another origin. The app's page sends X-Tape-Deck with
+        it, which a page can only do across origins once this says yes, and this says yes only to the app's own."""
         if urlsplit(self.path).path == "/favs":
-            self.send(HTTPStatus.NO_CONTENT, headers=CORS)
+            origin = self.headers.get("Origin", "")
+            if not page_origin_ok(origin):
+                self.send(HTTPStatus.FORBIDDEN, b"Forbidden\n")
+                return
+            self.send(HTTPStatus.NO_CONTENT, headers=[
+                ("Access-Control-Allow-Origin", origin), ("Access-Control-Allow-Methods", "GET, POST, OPTIONS"),
+                ("Access-Control-Allow-Headers", "Content-Type, X-Tape-Deck"), ("Access-Control-Max-Age", "600"),
+                ("Vary", "Origin")])
         else:
             self.send(HTTPStatus.NOT_FOUND, b"Not found\n")
 
     def do_POST(self):
+        # Several answers below go out before the body is read; on a kept-alive connection the body would be
+        # read as the next request. So a POST ends its connection.
+        self.close_connection = True
         route = urlsplit(self.path).path
         try:
             length = int(self.headers.get("Content-Length", "0"))
@@ -642,16 +839,20 @@ class Handler(BaseHTTPRequestHandler):
                 self.send(HTTPStatus.UNAUTHORIZED, b"Unauthorized\n", headers=CORS)
             elif self.role() != "owner":
                 self.send(HTTPStatus.FORBIDDEN, b"Forbidden\n", headers=CORS)
+            elif not self.headers.get("X-Tape-Deck"):
+                # A change without the header could come from any web page (a text/plain post needs no preflight).
+                # 428, not 403: a page that doesn't send it keeps what it has queued, where a 403 drops it.
+                self.send(HTTPStatus.PRECONDITION_REQUIRED, b"Precondition required\n", headers=CORS)
             elif not 0 < length <= FAVS_MAX_BODY:
                 self.send(HTTPStatus.BAD_REQUEST, b"Bad request\n", headers=CORS)
             else:
                 try:
                     sent = json.loads(self.rfile.read(length).decode("utf-8"))
-                    ops, played = sent.get("ops", []), sent.get("played")
+                    ops, played, mixes = sent.get("ops", []), sent.get("played"), sent.get("mixes")
                 except (ValueError, AttributeError):
                     self.send(HTTPStatus.BAD_REQUEST, b"Bad request\n", headers=CORS)
                     return
-                self.json(self.favourites.apply(ops, played))
+                self.json(self.favourites.apply(ops, played, mixes))
             return
         if route != "/login" or not self.gate:
             self.send(HTTPStatus.NOT_FOUND, b"Not found\n")

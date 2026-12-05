@@ -15,7 +15,7 @@ docker run -d --name tape-deck-server --restart unless-stopped \
   ghcr.io/andybateman/tape-deck-server:latest
 ```
 
-Or with Compose: copy [`compose.yaml`](../compose.yaml), set the music folder's path in it, put `TAPE_PASSWORD=…` in a `.env` file beside it, and `docker compose up -d`.
+Or with Compose: copy [`compose.yaml`](compose.yaml), set the music folder's path in it, put `TAPE_PASSWORD=…` in a `.env` file beside it, and `docker compose up -d`.
 
 The image runs as an unprivileged user, reads the music folder read-only, and keeps what it writes in the `/state` volume. The image is for `linux/amd64` and `linux/arm64`, so it runs on a Raspberry Pi as well as a NAS.
 
@@ -45,7 +45,7 @@ Music/
     A Single.mp3          a track on its own, straight in the artist's folder
 ```
 
-The folders give the artist and the album; the tags give each track's title and length. A cover is `cover.jpg` (or `folder`, `front`, `albumart`, or the folder's only picture), else the art in the tracks. MP3, AAC and ALAC (`.m4a`), FLAC, WAV and AIFF are listed; Ogg and Opus aren't, since the app can't play them. Hidden files and folders are left out.
+The folders give the artist and the album; the tags give each track's title and length. A cover is `cover.jpg` (or `folder`, `front`, `albumart`, or the folder's only picture), else the art in the tracks. MP3, AAC and ALAC (`.m4a`), FLAC, WAV and AIFF are listed. Ogg Opus and Vorbis play in the Tape Deck app now, but this server doesn't list `.ogg` or `.opus` files yet: that is coming. Hidden files and folders are left out.
 
 The folder is read again every 15 minutes (`--rescan`), so albums copied in show up by themselves. Tags and covers are kept in the state folder and read only for files that are new or changed.
 

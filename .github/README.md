@@ -15,7 +15,7 @@ docker run -d --name tape-deck-server --restart unless-stopped \
   ghcr.io/andybateman/tape-deck-server:latest
 ```
 
-Or with Compose: copy [`compose.yaml`](compose.yaml), set the music folder's path in it, put `TAPE_PASSWORD=…` in a `.env` file beside it, and `docker compose up -d`.
+Or with Compose: copy [`compose.yaml`](../compose.yaml), set the music folder's path in it, put `TAPE_PASSWORD=…` in a `.env` file beside it, and `docker compose up -d`.
 
 The image runs as an unprivileged user, reads the music folder read-only, and keeps what it writes in the `/state` volume. The image is for `linux/amd64` and `linux/arm64`, so it runs on a Raspberry Pi as well as a NAS.
 

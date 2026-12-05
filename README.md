@@ -4,7 +4,7 @@
 **Keywords:** Tape Deck app, music server, self-hosted music, Docker image, GHCR, Python HTTP server, byte ranges, owner and guest passwords, favourites sync, album covers, mutagen tags, Pillow thumbnails, Tailscale Serve, Caddy HTTPS, MIT licence, open source release, GitHub Actions, 20261015
 **Status:** Active
 **Start Date:** 2026-10-15
-**Last Updated:** 2026-10-16
+**Last Updated:** 2026-11-03
 **Context:** @personal
 **Repository:** https://github.com/andybateman/tape-deck-server (public)
 -->
@@ -43,3 +43,7 @@ The public README, what people read on GitHub, is [.github/README.md](.github/RE
 
 - The app's page keeps favourites in step through `/favs`, which a guest is refused; the app's iCloud carries a guest's between their own devices instead.
 - Not tried against a library of real size yet (as at 2026-10-15): the first scan reads every file's tags, and the catalogue answers 503 until it's done.
+
+## Related projects
+
+- [Music Library Tape Deck](../../README.md): the player this serves

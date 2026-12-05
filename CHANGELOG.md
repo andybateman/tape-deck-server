@@ -1,5 +1,9 @@
 # Changelog - Tape Deck Server
 
+## [2026-11-03]
+
+- Nested under Music Library Tape Deck on 2026-11-03 (its own git repository, ignored by the parent repository).
+
 ## 2026-10-16: Linked from Tape Deck and its website
 
 - **Where people find it.** Tape Deck v4.21.1 links to this repository from its first screen, under the music server's address, and names it in the in-app help; the website's Tape Deck front page and help link to it too, live the same day. The README's next step says so; what's left is a line in the TestFlight notes.

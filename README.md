@@ -26,7 +26,7 @@ The public README, what people read on GitHub, is [.github/README.md](.github/RE
 | File | Purpose |
 |---|---|
 | `tape_deck_server.py` | The server |
-| `tests/test_server.py` | Its checks, against generated tones, as the app makes its requests |
+| `tests/test_server.py` | Its checks, against generated tones and two tiny embedded Ogg files (`tests/ogg_fixtures.py`), as the app makes its requests |
 | `Dockerfile`, `compose.yaml`, `requirements.txt` | The image and how to run it |
 | `.github/README.md` | The public README |
 | `.github/workflows/ci.yml` | Tests (Python 3.10 and 3.13, with and without the libraries) and the image built and started |

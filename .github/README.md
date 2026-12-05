@@ -45,7 +45,7 @@ Music/
     A Single.mp3          a track on its own, straight in the artist's folder
 ```
 
-The folders give the artist and the album; the tags give each track's title and length. A cover is `cover.jpg` (or `folder`, `front`, `albumart`, or the folder's only picture), else the art in the tracks. MP3, AAC and ALAC (`.m4a`), FLAC, WAV and AIFF are listed. Ogg Opus and Vorbis play in the Tape Deck app now, but this server doesn't list `.ogg` or `.opus` files yet: that is coming. Hidden files and folders are left out.
+The folders give the artist and the album; the tags give each track's title and length. A cover is `cover.jpg` (or `folder`, `front`, `albumart`, or the folder's only picture), else the art in the tracks. MP3, AAC and ALAC (`.m4a`), FLAC, WAV, AIFF, Ogg Opus and Ogg Vorbis (`.opus` and `.ogg`) are listed. The app plays the Ogg ones on iOS and macOS versions that can read them (about iOS 17 and macOS 14 or later; it asks the system itself). An `.ogg` file that isn't Opus or Vorbis is left out. Hidden files and folders are left out.
 
 The folder is read again every 15 minutes (`--rescan`), so albums copied in show up by themselves. Tags and covers are kept in the state folder and read only for files that are new or changed.
 

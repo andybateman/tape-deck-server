@@ -1,8 +1,9 @@
 # Changelog - Tape Deck Server
 
-## [2026-11-03]
+## Unreleased
 
-- Nested under Music Library Tape Deck on 2026-11-03 (its own git repository, ignored by the parent repository).
+- **Ogg Opus and Ogg Vorbis are listed** (2026-12-05). The app plays both now, so `.opus` and `.ogg` files join the library, served as `audio/ogg` with byte ranges like the rest. An Ogg file is listed only if its first page names Opus or Vorbis, so Theora, Speex and junk with an `.ogg` name stay out, with or without mutagen. Tags (title, length) come through mutagen as for the other kinds, and the cover can be the art in an Ogg file's own tags (a `metadata_block_picture` comment). The checks use two tiny embedded files (`tests/ogg_fixtures.py`), so they need no encoder.
+- **Housekeeping:** nested under Music Library Tape Deck on 2026-11-03 (its own git repository, ignored by the parent repository).
 
 ## 2026-10-16: Linked from Tape Deck and its website
 

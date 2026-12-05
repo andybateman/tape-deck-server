@@ -19,8 +19,12 @@ import unittest
 import urllib.error
 import urllib.request
 import wave
+from io import BytesIO
 from pathlib import Path
 from typing import ClassVar
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import ogg_fixtures
 
 SERVER = Path(__file__).resolve().parent.parent / "tape_deck_server.py"
 try:
@@ -50,10 +54,42 @@ def library(root: Path):
     tone(root / "Test Artist" / "Double" / "CD1" / "01 Disc One.wav")
     tone(root / "Other Band" / "Loose Track.wav")
     (root / "Other Band" / "skip.ogg").write_bytes(b"OggS not playable")
+    # Ogg that isn't Opus or Vorbis (Theora's first page names it) is no music either
+    (root / "Other Band" / "video.ogv").write_bytes(b"OggS\x00\x02" + bytes(20) + b"\x01\x80theora")
+    (root / "Other Band" / "video.ogg").write_bytes(b"OggS\x00\x02" + bytes(20) + b"\x01\x80theora")
+    ogg = root / "Ogg Artist" / "Ogg Album"
+    ogg.mkdir(parents=True)
+    (ogg / "01 Opus Song.opus").write_bytes(ogg_fixtures.OPUS)
+    (ogg / "02 Vorbis Song.ogg").write_bytes(ogg_fixtures.VORBIS)
+    (ogg / "03 Opus Under Ogg.ogg").write_bytes(ogg_fixtures.OPUS)
+    if HAVE_TAGS and Image:
+        tag_ogg(ogg)
     tone(root / "Other Band" / ".hidden" / "01 Secret.wav")
     (root / ".DS_Store").write_bytes(b"x")
     if Image:
         Image.new("RGB", (400, 400), (200, 40, 40)).save(root / "Test Artist" / "First Album" / "cover.jpg")
+
+
+def tag_ogg(folder: Path):
+    """A title on the Vorbis file and a picture on the Opus one, as Vorbis comments carry them: the picture is a
+    FLAC picture block, base64, in `metadata_block_picture`."""
+    import base64
+
+    import mutagen.flac
+    import mutagen.oggopus
+    import mutagen.oggvorbis
+    jpeg = BytesIO()
+    Image.new("RGB", (300, 300), (30, 60, 200)).save(jpeg, "JPEG")
+    pic = mutagen.flac.Picture()
+    pic.type, pic.mime, pic.width, pic.height, pic.depth, pic.data = 3, "image/jpeg", 300, 300, 24, jpeg.getvalue()
+    vorbis = mutagen.oggvorbis.OggVorbis(folder / "02 Vorbis Song.ogg")
+    vorbis["title"] = ["Tagged Vorbis"]
+    vorbis["artist"] = ["Guest Singer"]
+    vorbis.save()
+    opus = mutagen.oggopus.OggOpus(folder / "01 Opus Song.opus")
+    opus["title"] = ["Tagged Opus"]
+    opus["metadata_block_picture"] = [base64.b64encode(pic.write()).decode()]
+    opus.save()
 
 
 def free_port() -> int:
@@ -144,15 +180,40 @@ class Open(Base):
     def test_catalogue_as_the_app_reads_it(self):
         _, tracks, _ = self.catalogue()
         got = sorted((t["a"], t["b"], t["t"], t["f"]) for t in tracks)
-        self.assertEqual(got, [
+        self.assertEqual(got, sorted([
+            ("Ogg Artist", "Ogg Album", "Tagged Opus" if HAVE_TAGS and Image else "Opus Song", "Ogg Artist/Ogg Album/01 Opus Song.opus"),
+            ("Ogg Artist", "Ogg Album", "Tagged Vorbis" if HAVE_TAGS and Image else "Vorbis Song", "Ogg Artist/Ogg Album/02 Vorbis Song.ogg"),
+            ("Ogg Artist", "Ogg Album", "Opus Under Ogg", "Ogg Artist/Ogg Album/03 Opus Under Ogg.ogg"),
             ("Other Band", "", "Loose Track", "Other Band/Loose Track.wav"),
             ("Test Artist", "Double", "Disc One", "Test Artist/Double/CD1/01 Disc One.wav"),
             ("Test Artist", "First Album", "Song One", "Test Artist/First Album/01 Song One.wav"),
             ("Test Artist", "First Album", "Song Two", "Test Artist/First Album/02 Song Two.wav"),
-        ], "folders give the artist and album, discs belong to their album, Ogg and hidden files are left out")
+        ]), "folders give the artist and album, discs belong to their album, "
+           "Opus and Vorbis are listed (Opus under either extension), Theora, junk Ogg and hidden files are not")
         for t in tracks:
             self.assertIsInstance(t["n"], int)
-            self.assertEqual(t["d"], 2 if HAVE_TAGS else 0)
+            self.assertEqual(t["d"], 0 if "Ogg Artist" in t["f"] else 2 if HAVE_TAGS else 0)
+
+    def test_ogg_is_served_with_ranges(self):
+        for name, kind in (("01%20Opus%20Song.opus", ogg_fixtures.OPUS), ("02%20Vorbis%20Song.ogg", ogg_fixtures.VORBIS)):
+            path = "/Music/Ogg%20Artist/Ogg%20Album/" + name
+            status, h, body = self.server.get(path)
+            self.assertEqual((status, h["Content-Type"]), (200, "audio/ogg"), name)
+            self.assertEqual(len(body), int(h["Content-Length"]))
+            self.assertTrue(body.startswith(b"OggS"))
+            status, h, body = self.server.get(path, Range="bytes=4-11")
+            self.assertEqual((status, len(body), h["Content-Range"].split("/")[0]), (206, 8, "bytes 4-11"), len(kind))
+        for junk in ("/Music/Other%20Band/video.ogg", "/Music/Other%20Band/video.ogv"):
+            self.assertEqual(self.server.get(junk)[0], 404, junk)
+
+    @unittest.skipUnless(Image and HAVE_TAGS, "Pillow and mutagen")
+    def test_ogg_cover_from_the_art_in_its_tags(self):
+        _, _, covers = self.catalogue()
+        name = covers.get("Ogg Artist\x00Ogg Album")
+        self.assertTrue(name, covers)
+        status, h, body = self.server.get("/.covers/" + name)
+        self.assertEqual((status, h["Content-Type"]), (200, "image/jpeg"))
+        self.assertEqual(Image.open(BytesIO(body)).size, (160, 160))
 
     @unittest.skipUnless(Image, "Pillow")
     def test_cover(self):

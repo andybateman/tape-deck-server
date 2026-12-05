@@ -36,6 +36,7 @@ see the README.
 from __future__ import annotations
 
 import argparse
+import base64
 import gzip
 import hashlib
 import hmac
@@ -57,6 +58,7 @@ from urllib.parse import parse_qs, unquote, urlsplit
 
 try:
     import mutagen
+    import mutagen.flac
 except ImportError:
     mutagen = None
 try:
@@ -66,9 +68,13 @@ except ImportError:
 
 VERSION = "1.0.0"
 
-# What iOS and macOS can play. Ogg and Opus are left out: the app can't play them.
+# What the app plays. Ogg Opus and Ogg Vorbis play on a system that can read them (the app asks itself and
+# leaves the rest out), so they are listed; an .ogg that is neither (Theora, Speex, junk) is not (listed()).
 AUDIO = {".mp3": "audio/mpeg", ".m4a": "audio/mp4", ".m4b": "audio/mp4", ".aac": "audio/aac",
-         ".flac": "audio/flac", ".wav": "audio/wav", ".aif": "audio/aiff", ".aiff": "audio/aiff"}
+         ".flac": "audio/flac", ".wav": "audio/wav", ".aif": "audio/aiff", ".aiff": "audio/aiff",
+         ".ogg": "audio/ogg", ".opus": "audio/ogg"}
+OGG = {".ogg", ".opus"}
+OGG_CODECS = (b"OpusHead", b"\x01vorbis")   # what the first page of an Opus or a Vorbis stream begins with
 IMAGES = {".jpg", ".jpeg", ".png"}
 COVER_NAMES = ("cover", "folder", "front", "albumart")
 THUMB = 160
@@ -90,6 +96,22 @@ def log(msg: str) -> None:
 
 
 # ── The library ──
+
+def listed(path: Path) -> bool:
+    """Whether a file is one the app can be given: its extension is a kind of audio and, for Ogg, its first page
+    names Opus or Vorbis (the app reads the codec the same way), so a Theora or Speex file isn't listed as music."""
+    ext = path.suffix.lower()
+    if ext not in AUDIO:
+        return False
+    if ext not in OGG:
+        return True
+    try:
+        with path.open("rb") as f:
+            head = f.read(64)
+    except OSError:
+        return False
+    return head[:4] == b"OggS" and any(codec in head for codec in OGG_CODECS)
+
 
 def clean_title(name: str) -> str:
     return TRACK_NUMBER.sub("", Path(name).stem).strip() or Path(name).stem
@@ -136,6 +158,9 @@ def embedded_art(path: Path) -> bytes | None:
                 return bytes(covr[0])
         if getattr(f, "pictures", None):           # FLAC
             return bytes(f.pictures[0].data)
+        if tags is not None and hasattr(tags, "get"):   # Ogg: a FLAC picture block, base64, in a Vorbis comment
+            for value in tags.get("metadata_block_picture") or []:
+                return bytes(mutagen.flac.Picture(base64.b64decode(value)).data)
     except Exception:  # noqa: BLE001, S110 - a damaged file can raise anything; it just has no art
         pass
     return None
@@ -199,9 +224,9 @@ class Library:
                 if item.is_dir():
                     # discs nest a level further down (Album/CD1/…) and still belong to the album
                     for f in sorted(item.rglob("*")):
-                        if f.suffix.lower() in AUDIO and not any(p.startswith(".") for p in f.relative_to(item).parts):
+                        if not any(p.startswith(".") for p in f.relative_to(item).parts) and listed(f):
                             found.append((artist_dir.name, item.name, f))
-                elif item.suffix.lower() in AUDIO:
+                elif listed(item):
                     found.append((artist_dir.name, "", item))
         return found
 
@@ -292,7 +317,7 @@ class Library:
             path.relative_to(self.music)
         except ValueError:
             return None
-        return path if path.is_file() and path.suffix.lower() in AUDIO else None
+        return path if path.is_file() and listed(path) else None
 
 
 def rescan_forever(library: Library, minutes: float) -> None:

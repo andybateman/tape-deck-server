@@ -283,6 +283,21 @@ class Open(Base):
         self.assertEqual(h["Access-Control-Allow-Origin"], "*")
         self.assertEqual(json.loads(self.server.get("/favs", X_Forwarded_For="203.0.113.9")[2])["albums"], ["A\x00B"])
 
+    def test_starred_tapes_are_kept(self):
+        """The page's third kind, `["add", "tape", name]`: kept, sent back (empty when none), removed by a `del`."""
+        def post(ops):
+            status, _, answer = self.server.call("/favs", "POST", json.dumps({"ops": ops}).encode(),
+                                                 Content_Type="text/plain", X_Tape_Deck="page")
+            self.assertEqual(status, 200)
+            return json.loads(answer)
+        self.assertEqual(post([])["tapes"], [], "always answered, so the app knows this server keeps them")
+        self.assertEqual(post([["add", "tape", "Mix 1"], ["add", "tape", "Mix 1"], ["add", "album", "A\x00B"]])["tapes"],
+                         ["Mix 1"])
+        self.assertEqual(json.loads(self.server.get("/favs")[2])["tapes"], ["Mix 1"], "read back by a second device")
+        self.assertEqual(post([["add", "tape", "Another"]])["tapes"], ["Another", "Mix 1"])
+        self.assertEqual(post([["del", "tape", "Mix 1"]])["tapes"], ["Another"])
+        self.assertEqual(post([["add", "bogus", "x"]])["tapes"], ["Another"], "an unknown kind is still skipped")
+
     def test_preflight_is_for_the_app_alone(self):
         """As the app's page makes the request: tape://app asks first, because X-Tape-Deck isn't a plain header."""
         ask = {"Origin": "tape://app", "Access-Control-Request-Method": "POST",

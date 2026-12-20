@@ -490,9 +490,10 @@ class Favourites:
     def _load(self) -> dict:
         try:
             data = json.loads(self.path.read_text(encoding="utf-8"))
-            return {"v": int(data.get("v", 0)), "tracks": list(data.get("tracks", [])), "albums": list(data.get("albums", []))}
+            return {"v": int(data.get("v", 0)), "tracks": list(data.get("tracks", [])),
+                    "albums": list(data.get("albums", [])), "tapes": list(data.get("tapes", []))}
         except (OSError, ValueError, AttributeError):
-            return {"v": 0, "tracks": [], "albums": []}
+            return {"v": 0, "tracks": [], "albums": [], "tapes": []}
 
     def _played(self, sent=None) -> dict:
         try:
@@ -557,7 +558,9 @@ class Favourites:
     def apply(self, ops, played=None, mixes=None) -> dict:
         with self.lock:
             state = self._load()
-            sets = {"track": set(state["tracks"]), "album": set(state["albums"])}
+            # The tapes starred in the picker are a third kind, keyed by the tape's name: always sent back, even
+            # empty, since the app takes an answer with no "tapes" for a server that doesn't keep them
+            sets = {"track": set(state["tracks"]), "album": set(state["albums"]), "tape": set(state["tapes"])}
             changed = False
             for op in ops if isinstance(ops, list) else []:
                 if not (isinstance(op, list) and len(op) == 3 and op[0] in ("add", "del") and op[1] in sets
@@ -571,7 +574,8 @@ class Favourites:
                     target.discard(op[2])
                     changed = True
             if changed:
-                state = {"v": state["v"] + 1, "tracks": sorted(sets["track"]), "albums": sorted(sets["album"])}
+                state = {"v": state["v"] + 1, "tracks": sorted(sets["track"]), "albums": sorted(sets["album"]),
+                         "tapes": sorted(sets["tape"])}
                 self._write(self.path, state)
             return dict(state, played=self._played(played), mixes=self._mixes(mixes))
 

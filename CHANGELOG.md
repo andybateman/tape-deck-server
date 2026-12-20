@@ -1,5 +1,10 @@
 # Changelog - Tape Deck Server
 
+## 2026-12-20: Starred tapes are kept in the favourites
+
+- **A third kind in `/favs`.** The app's page can star a tape in its tape picker and sends it as `["add"|"del", "tape", name]`. The server skipped that kind and answered with no `tapes`, which the app reads as "this server doesn't keep them", so those stars synced through iCloud alone. The favourites store now keeps `tapes` as it keeps tracks and albums (same key and count limits, same `v` bump), reads older state files with none as empty, and always answers with `tapes`, even when empty. An unknown kind is still skipped without failing the post.
+- **Checked:** `tests/test_server.py`, with a new test for the tape kind (it fails without the change).
+
 ## 2026-12-05: v1.1.0 released
 
 - **Release** (Andy, 2026-12-05: "yes, release v1.1.0"): `VERSION` 1.1.0, tagged `v1.1.0`, built and published by the release workflow, which is the first run of its Node 24 Docker actions. What it carries since v1.0.0:

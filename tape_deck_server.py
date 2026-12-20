@@ -13,7 +13,7 @@ asks for and nothing else:
                        `const COVERS = ...;` line, with an ETag
   /Music/<path>        the audio, with byte ranges for resumed downloads
   /.covers/<name>      a small JPEG per album
-  /favs                favourites and albums listened to, for the owner
+  /favs                favourites (tracks, albums, tapes) and albums listened to, for the owner
   /login               the password form, when there is a password
   /manifest.webmanifest, /health
 
@@ -469,7 +469,7 @@ def clean_mix(rec, now_ms: int):
 class Favourites:
     """The owner's favourites, albums listened to and mixtapes, as the app's page keeps them in step.
 
-    The page sends changes, not lists (["add"|"del", "track"|"album", key]),
+    The page sends changes, not lists (["add"|"del", "track"|"album"|"tape", key]),
     the albums it has played since it last asked ({key: seconds}) and the
     mixtapes it changed ({id: {n, f, c, u} or {u, x: true} for a deletion}); the
     answer is the whole set, which the page takes as its own.
